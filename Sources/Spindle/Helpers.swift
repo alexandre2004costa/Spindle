@@ -56,3 +56,30 @@ enum DemoArt {
         }
     }
 }
+
+/// Bundle IDs of running apps, kept up to date by launch/quit notifications instead of
+/// scanning every running app on each poll (that scan was the costliest part of polling).
+@MainActor
+enum RunningApps {
+    private static var cache: Set<String>?
+    private static var observing = false
+
+    static var bundleIDs: Set<String> {
+        if let c = cache { return c }
+        observe()
+        let c = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+        cache = c
+        return c
+    }
+
+    private static func observe() {
+        guard !observing else { return }
+        observing = true
+        let nc = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            nc.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { cache = nil } // rebuilt on next use
+            }
+        }
+    }
+}

@@ -76,7 +76,7 @@ final class BrowserBridge {
     // MARK: AppleScript
 
     private func run(_ js: String) -> String? {
-        let running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+        let running = RunningApps.bundleIDs
         // Try the browser that worked last time first.
         let order = activeBrowser.map { [$0] + Browser.allCases.filter { $0 != activeBrowser } } ?? Browser.allCases
         var sawProblem: Problem?

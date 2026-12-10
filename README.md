@@ -70,6 +70,10 @@ picture to a still of the scene (refreshed when the song or scene changes, and e
 macOS briefly shows the desktop picture while switching Spaces you see the same room. Your own
 wallpaper is saved and put back when you leave wallpaper mode or quit Spindle.
 
+**Battery:** Spindle stops animating (and pauses background videos) whenever it can't be seen —
+other windows fully covering it, another full-screen app or Space, display asleep or screen locked —
+and picks up again within a second when it's visible.
+
 ## How it works
 - `NowPlaying.swift`: polls the players via AppleScript once a second, and immediately on their
   playback notifications. Artwork comes from Spotify's artwork URL, from Music's embedded

@@ -246,7 +246,7 @@ final class NowPlayingMonitor {
 
     func poll() {
         recheckAccessibility()
-        let running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+        let running = RunningApps.bundleIDs
         var snaps: [Snapshot] = []
         for src in PlayerSource.allCases where src.isScriptable && running.contains(src.bundleID) {
             if let s = query(src) { snaps.append(s) }

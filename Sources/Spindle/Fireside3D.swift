@@ -186,7 +186,8 @@ final class FiresideScene: NSObject, SCNSceneRendererDelegate, @unchecked Sendab
     // MARK: Render loop
 
     func renderer(_ renderer: SCNSceneRenderer, updateAtTime time: TimeInterval) {
-        lock.lock(); let s = state; lock.unlock()
+        lock.lock(); let s = state; let isActive = active; lock.unlock()
+        guard isActive else { return }
         let now = Date()
         let dt = lastTime.map { min(0.1, max(0, time - $0)) } ?? 0
         lastTime = time
@@ -1170,6 +1171,15 @@ final class FiresideScene: NSObject, SCNSceneRendererDelegate, @unchecked Sendab
     private let footageNode = SCNNode()
     private let footageLight = SCNNode()
     private var footagePlayer: AVPlayer?
+
+    /// Pause/resume things that run on their own when the view stops drawing (the background video).
+    func setActive(_ on: Bool) {
+        lock.lock(); active = on; if on { lastTime = nil }; lock.unlock()
+        if on { footagePlayer?.play() } else { footagePlayer?.pause() }
+    }
+    /// While false, the per-frame updates stop. They change the scene every frame, which on its own
+    /// makes SceneKit keep drawing new frames.
+    private var active = true
     private var videoOutput: AVPlayerItemVideoOutput?
     private let footageMaterial = SCNMaterial()
     private var textureCache: CVMetalTextureCache?
@@ -1375,8 +1385,102 @@ final class FiresideSCNView: SCNView {
         if save { onCameraChange?(p) }
     }
 
+    // MARK: Pause when nobody can see it (battery)
+
+    private var visibilityObservers: [(NotificationCenter, NSObjectProtocol)] = []
+    private var coverageTimer: Timer?
+    private var screensAsleep = false
+    private var screenLocked = false
+    private var coveredByWindows = false
+    /// Whether the scene is currently being drawn.
+    private(set) var isRenderingActive = true
+    /// Frame rate while visible (from the Performance setting).
+    var activeFPS = 30 { didSet { if isRenderingActive { preferredFramesPerSecond = activeFPS } } }
+
+    private func observeVisibility() {
+        for (c, o) in visibilityObservers { c.removeObserver(o) }
+        visibilityObservers = []
+        coverageTimer?.invalidate(); coverageTimer = nil
+        guard let window else { return }
+        func on(_ c: NotificationCenter, _ name: Notification.Name, object: Any? = nil, _ f: @escaping (FiresideSCNView) -> Void) {
+            let o = c.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { if let self { f(self); self.updateRendering() } }
+            }
+            visibilityObservers.append((c, o))
+        }
+        let ws = NSWorkspace.shared.notificationCenter
+        let dn = DistributedNotificationCenter.default()
+        on(.default, NSWindow.didChangeOcclusionStateNotification, object: window) { _ in }
+        on(ws, NSWorkspace.screensDidSleepNotification) { $0.screensAsleep = true }
+        on(ws, NSWorkspace.screensDidWakeNotification) { $0.screensAsleep = false }
+        on(ws, NSWorkspace.sessionDidResignActiveNotification) { $0.screenLocked = true }
+        on(ws, NSWorkspace.sessionDidBecomeActiveNotification) { $0.screenLocked = false }
+        on(dn, Notification.Name("com.apple.screenIsLocked")) { $0.screenLocked = true }
+        on(dn, Notification.Name("com.apple.screenIsUnlocked")) { $0.screenLocked = false }
+        on(ws, NSWorkspace.activeSpaceDidChangeNotification) { $0.checkCoverage() }
+        // macOS counts the window as visible while any sliver shows (e.g. behind the translucent menu bar),
+        // so also check once a second whether other windows cover all of it.
+        coverageTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkCoverage() }
+        }
+        coverageTimer?.tolerance = 0.3
+        updateRendering()
+    }
+
+    private func checkCoverage() {
+        guard let window else { return }
+        let covered = window.occlusionState.contains(.visible) && Self.isCovered(window)
+        if covered != coveredByWindows { coveredByWindows = covered; updateRendering() }
+    }
+
+    private func updateRendering() {
+        let visible = (window?.isVisible ?? false) && (window?.occlusionState.contains(.visible) ?? false)
+            && !screensAsleep && !screenLocked && !coveredByWindows
+        guard visible != isRenderingActive else { return }
+        isRenderingActive = visible
+        rendersContinuously = visible
+        isPlaying = visible
+        scene?.isPaused = !visible // particles and actions too
+        // SceneKit's frame timer can keep running regardless; at 1 fps that costs next to nothing.
+        preferredFramesPerSecond = visible ? activeFPS : 1
+        room?.setActive(visible)
+        if visible { needsDisplay = true }
+    }
+
+    /// Whether normal app windows in front of `window` cover all of its usable area
+    /// (menu bar and Dock excluded: what shows through them is blurred anyway).
+    static func isCovered(_ window: NSWindow) -> Bool {
+        guard let screen = window.screen, let primary = NSScreen.screens.first else { return false }
+        let region = window.frame.intersection(screen.visibleFrame)
+        guard region.width > 1, region.height > 1 else { return false }
+        // Quartz window bounds use a top-left origin on the primary screen.
+        let r = CGRect(x: region.minX, y: primary.frame.maxY - region.maxY, width: region.width, height: region.height)
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+        else { return false }
+        var rects: [CGRect] = []
+        for info in list { // front to back
+            if (info[kCGWindowNumber as String] as? Int) == window.windowNumber { break } // the rest are behind us
+            guard (info[kCGWindowLayer as String] as? Int) == 0,
+                  (info[kCGWindowAlpha as String] as? Double ?? 1) > 0.95,
+                  let b = info[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: b), rect.intersects(r) else { continue }
+            rects.append(rect)
+        }
+        guard !rects.isEmpty else { return false }
+        let nx = 48, ny = 30
+        for j in 0..<ny {
+            for i in 0..<nx {
+                let p = CGPoint(x: r.minX + (CGFloat(i) + 0.5) * r.width / CGFloat(nx),
+                                y: r.minY + (CGFloat(j) + 0.5) * r.height / CGFloat(ny))
+                if !rects.contains(where: { $0.contains(p) }) { return false }
+            }
+        }
+        return true
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        observeVisibility()
         if let m = monitor { NSEvent.removeMonitor(m); monitor = nil }
         guard window != nil else { return }
         Self.debugLog("monitor installed")
@@ -1493,7 +1597,7 @@ final class FiresideSCNView: SCNView {
     }
 
     private func handleDesktopScroll(_ e: NSEvent) {
-        guard let window, window.ignoresMouseEvents, window.isVisible else { return }
+        guard isRenderingActive, let window, window.ignoresMouseEvents, window.isVisible else { return }
         let pt = NSEvent.mouseLocation
         guard window.frame.contains(pt) else { return }
         let p = convert(window.convertPoint(fromScreen: pt), from: nil)
@@ -1599,7 +1703,7 @@ struct Fireside3DView: NSViewRepresentable {
         v.delegate = context.coordinator.room
         v.rendersContinuously = true
         v.isPlaying = true
-        v.preferredFramesPerSecond = ProcessInfo.processInfo.isLowPowerModeEnabled ? 20 : 30
+        v.activeFPS = ProcessInfo.processInfo.isLowPowerModeEnabled ? 20 : 30
         v.antialiasingMode = .multisampling4X
         v.backgroundColor = .black
         v.allowsCameraControl = false
@@ -1612,7 +1716,7 @@ struct Fireside3DView: NSViewRepresentable {
                 c.room.update(st)
                 Self.animateExternalChanges(c, player: p, state: st)
                 // Follow volume changes made elsewhere (keyboard keys, Control Center…)
-                if c.view?.isAdjustingVolume != true { c.room.setVolume(SystemVolume.get()) }
+                if c.view?.isAdjustingVolume != true && c.view?.isRenderingActive != false { c.room.setVolume(SystemVolume.get()) }
             }
         }
         return v
@@ -1634,7 +1738,7 @@ struct Fireside3DView: NSViewRepresentable {
             c.options = options
             c.room.applyEffects(options)
             let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
-            v.preferredFramesPerSecond = lowPower ? min(20, options.performance.fps) : options.performance.fps
+            v.activeFPS = lowPower ? min(20, options.performance.fps) : options.performance.fps
             v.antialiasingMode = options.performance == .battery ? .multisampling2X : .multisampling4X
         }
         let art = showArtwork ? player.artwork : nil
