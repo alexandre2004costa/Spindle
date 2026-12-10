@@ -45,7 +45,25 @@ final class FiresideScene: NSObject, SCNSceneRendererDelegate, @unchecked Sendab
     let cameraNode = SCNNode()
 
     private let spinNode = SCNNode()
+    /// The record + label: spins like the platter, but can be lifted off and swapped.
+    private let discHolder = SCNNode()
+    private let discSpin = SCNNode()
+    private var sleeveNode: SCNNode?
     private let armNode = SCNNode()
+    // Record change animation
+    private var changing = false
+    private var pendingArt: (() -> Void)?
+    private var armHold = false // render thread: keep the arm parked at its rest while records change
+    // React to music
+    private var reactive = false
+    private var ledMats: [SCNMaterial] = []
+    private var ledNodes: [SCNNode] = []
+    private var beat: CGFloat = 0, meter: CGFloat = 0
+    // Time of day (0 = night, 1 = full daylight)
+    private var lampLight: SCNLight?, moonLight: SCNLight?, ambientLight: SCNLight?
+    private var dayLight: SCNLight?, bounceLight: SCNLight?
+    private var outsideMat: SCNMaterial?
+    private var daylight: CGFloat = -1
     private let fireLight = SCNNode()
     private let glowLight = SCNNode()
     private let spillLight = SCNNode()
@@ -100,6 +118,11 @@ final class FiresideScene: NSObject, SCNSceneRendererDelegate, @unchecked Sendab
 
     /// `title` / `artist` are printed on the sleeve whenever a song is loaded.
     func setArtwork(_ image: NSImage?, labelColor: NSColor, title: String? = nil, artist: String? = nil) {
+        // During a record change the new label/sleeve are put on at the right moment.
+        if changing {
+            pendingArt = { [weak self] in self?.setArtwork(image, labelColor: labelColor, title: title, artist: artist) }
+            return
+        }
         let label: Any = image ?? Tex.plainLabel(labelColor)
         SCNTransaction.begin()
         SCNTransaction.animationDuration = 0.4
@@ -186,19 +209,36 @@ final class FiresideScene: NSObject, SCNSceneRendererDelegate, @unchecked Sendab
     // MARK: Render loop
 
     func renderer(_ renderer: SCNSceneRenderer, updateAtTime time: TimeInterval) {
-        lock.lock(); let s = state; let isActive = active; lock.unlock()
+        lock.lock(); let s = state; let isActive = active; let hold = armHold; let react = reactive; lock.unlock()
         guard isActive else { return }
         let now = Date()
         let dt = lastTime.map { min(0.1, max(0, time - $0)) } ?? 0
         lastTime = time
 
         // Record spin (clockwise seen from above)
-        spinNode.eulerAngles.y = -CGFloat(s.spin.angle(at: now) * .pi / 180)
+        let spin = -CGFloat(s.spin.angle(at: now) * .pi / 180)
+        spinNode.eulerAngles.y = spin
+        discSpin.eulerAngles.y = spin
 
-        // Tonearm glides to its target
-        let target = s.hasTrack ? Self.armAngle(progress: s.progress(at: now)) : Self.restAngle
-        armAngle += (target - armAngle) * min(1, CGFloat(dt) * 1.6)
+        // Tonearm glides to its target (parked at its rest while records are changed)
+        let target = s.hasTrack && !hold ? Self.armAngle(progress: s.progress(at: now)) : Self.restAngle
+        armAngle += (target - armAngle) * min(1, CGFloat(dt) * (hold ? 3.2 : 1.6))
         armNode.eulerAngles.y = armAngle
+
+        // Music: bass punch drives the fire, loudness the level LEDs (fast attack, slower fall)
+        if react {
+            let l = MusicReactor.shared.levels()
+            let b = CGFloat(l.bass), m = CGFloat(l.level)
+            beat += (b - beat) * min(1, CGFloat(dt) * (b > beat ? 22 : 5))
+            meter += (m - meter) * min(1, CGFloat(dt) * (m > meter ? 25 : 6))
+            let lit = meter * CGFloat(ledMats.count)
+            for (i, mat) in ledMats.enumerated() {
+                let on = min(1, max(0, lit - CGFloat(i)))
+                mat.emission.intensity = 0.06 + 1.6 * on
+            }
+        } else {
+            beat = 0; meter = 0
+        }
 
         let t = time
         if variant.usesBackdrop {
@@ -210,6 +250,8 @@ final class FiresideScene: NSObject, SCNSceneRendererDelegate, @unchecked Sendab
                 photoLabel.diffuse.contentsTransform = SCNMatrix4Mult(SCNMatrix4Mult(
                     SCNMatrix4MakeTranslation(-0.5, -0.5, 0), SCNMatrix4MakeRotation(a, 0, 0, 1)),
                     SCNMatrix4MakeTranslation(0.5, 0.5, 0))
+                let fade = photoFade(at: now)
+                if photoLabel.transparency != fade { photoLabel.transparency = fade; photoSleeve.transparency = fade }
             }
             return
         }
@@ -220,7 +262,7 @@ final class FiresideScene: NSObject, SCNSceneRendererDelegate, @unchecked Sendab
             return
         }
         // Fire flicker
-        let f = 0.8 + 0.1 * sin(t * 7.3) + 0.07 * sin(t * 13.7 + 1.3) + 0.05 * sin(t * 23.1 + 0.4)
+        let f = (0.8 + 0.1 * sin(t * 7.3) + 0.07 * sin(t * 13.7 + 1.3) + 0.05 * sin(t * 23.1 + 0.4)) * (1 + 0.75 * Double(beat))
         fireLight.light?.intensity = 70 * f
         glowLight.light?.intensity = 6 * f
         spillLight.light?.intensity = 18 * f
@@ -392,6 +434,7 @@ final class FiresideScene: NSObject, SCNSceneRendererDelegate, @unchecked Sendab
         outside.lightingModel = .constant
         outside.diffuse.contents = Tex.rainyOutside()
         outside.diffuse.intensity = 1.15
+        outsideMat = outside
         let view = SCNPlane(width: 7, height: 4.2)
         view.materials = [outside]
         let viewNode = SCNNode(geometry: view)
@@ -483,6 +526,7 @@ final class FiresideScene: NSObject, SCNSceneRendererDelegate, @unchecked Sendab
         day.type = .directional
         day.color = NSColor(calibratedRed: 0.66, green: 0.73, blue: 0.86, alpha: 1)
         day.intensity = 80
+        dayLight = day
         day.castsShadow = true
         day.shadowRadius = 14
         day.shadowSampleCount = 16
@@ -500,6 +544,7 @@ final class FiresideScene: NSObject, SCNSceneRendererDelegate, @unchecked Sendab
         bounce.type = .omni
         bounce.color = NSColor(calibratedRed: 0.62, green: 0.7, blue: 0.82, alpha: 1)
         bounce.intensity = 40
+        bounceLight = bounce
         bounce.attenuationStartDistance = 0
         bounce.attenuationEndDistance = 5
         bounce.attenuationFalloffExponent = 2
@@ -736,7 +781,10 @@ final class FiresideScene: NSObject, SCNSceneRendererDelegate, @unchecked Sendab
         record.materials = [vinylSide, vinylTop, vinylSide]
         let recordNode = SCNNode(geometry: record)
         recordNode.position.y = 0.0192
-        spinNode.addChildNode(recordNode)
+        discHolder.position = spinNode.position
+        deck.addChildNode(discHolder)
+        discHolder.addChildNode(discSpin)
+        discSpin.addChildNode(recordNode)
 
         // Label
         labelMaterial.lightingModel = .physicallyBased
@@ -745,7 +793,7 @@ final class FiresideScene: NSObject, SCNSceneRendererDelegate, @unchecked Sendab
         label.materials = [vinylSide, labelMaterial, vinylSide]
         let labelNode = SCNNode(geometry: label)
         labelNode.position.y = 0.0206
-        spinNode.addChildNode(labelNode)
+        discSpin.addChildNode(labelNode)
 
         // Spindle
         let sp = SCNCylinder(radius: 0.0035, height: 0.018)
@@ -851,6 +899,178 @@ final class FiresideScene: NSObject, SCNSceneRendererDelegate, @unchecked Sendab
             deck.addChildNode(cn)
             buttons.append((ctl, n, cap))
         }
+        buildLevelMeter(in: deck)
+    }
+
+    /// Level meter: a row of small LEDs on the front of the plinth (shown with React to Music).
+    private func buildLevelMeter(in deck: SCNNode) {
+        let count = 12
+        for i in 0..<count {
+            let f = CGFloat(i) / CGFloat(count - 1)
+            let color = f < 0.6 ? NSColor(calibratedRed: 0.35, green: 1, blue: 0.45, alpha: 1)
+                : f < 0.85 ? NSColor(calibratedRed: 1, green: 0.72, blue: 0.2, alpha: 1)
+                : NSColor(calibratedRed: 1, green: 0.25, blue: 0.18, alpha: 1)
+            let m = SCNMaterial()
+            m.lightingModel = .physicallyBased
+            m.diffuse.contents = NSColor(white: 0.05, alpha: 1)
+            m.roughness.contents = 0.25
+            m.emission.contents = color
+            m.emission.intensity = 0.06
+            let led = SCNBox(width: 0.0075, height: 0.0045, length: 0.0012, chamferRadius: 0.0006)
+            led.materials = [m]
+            let n = SCNNode(geometry: led)
+            n.position = SCNVector3(-0.205 + CGFloat(i) * 0.0105, 0.047, 0.1806)
+            n.isHidden = true
+            deck.addChildNode(n)
+            ledMats.append(m)
+            ledNodes.append(n)
+        }
+    }
+
+    /// Turn the music-following effects on or off (the level LEDs show only while on).
+    func setReactive(_ on: Bool) {
+        lock.lock(); reactive = on; lock.unlock()
+        for n in ledNodes { n.isHidden = !on }
+    }
+
+    // MARK: Record change
+
+    private static let sleevePosition = SCNVector3(0.36, 0.155, -0.3)
+
+    /// The song changed: lift the arm, put the record away, bring the new sleeve and record, play.
+    func changeRecord() {
+        lock.lock(); let isActive = active; lock.unlock()
+        guard isActive, !changing else { return }
+        if variant.isPhoto { changePhotoRecord(); return }
+        changing = true
+        let lift: CGFloat = 0.012
+        let home = discHolder.position
+        let sleeveHome = Self.sleevePosition
+        let away = SCNVector3(sleeveHome.x - 0.01, sleeveHome.y + 0.01, sleeveHome.z - 0.006)
+        // Upright, lined up with the sleeve, to slide into it
+        let upright = SCNVector3(.pi / 2 - 0.14, -0.35, 0)
+        func ease(_ a: SCNAction) -> SCNAction { a.timingMode = .easeInEaseOut; return a }
+
+        // 1. Arm lifts and swings back to its rest
+        lock.lock(); armHold = true; lock.unlock()
+        armNode.runAction(ease(.moveBy(x: 0, y: lift, z: 0, duration: 0.25)))
+        // 2. Record rises off the platter, turns upright above the old sleeve and slides down into it;
+        //    then the old sleeve slips away
+        let above = SCNVector3(away.x, away.y + 0.3, away.z)
+        discHolder.runAction(.sequence([
+            .wait(duration: 0.75),
+            ease(.moveBy(x: 0, y: 0.05, z: 0, duration: 0.3)),
+            .group([ease(.move(to: above, duration: 0.5)),
+                    ease(.rotateTo(x: upright.x, y: upright.y, z: upright.z, duration: 0.45, usesShortestUnitArc: true))]),
+            .group([ease(.move(to: away, duration: 0.4)), .sequence([.wait(duration: 0.15), .fadeOut(duration: 0.25)])]),
+        ]))
+        sleeveNode?.runAction(.sequence([
+            .wait(duration: 1.95),
+            .group([ease(.moveBy(x: 0.12, y: -0.04, z: 0.05, duration: 0.35)), .fadeOut(duration: 0.35)]),
+        ]))
+        // 3. New cover and label go on; the new sleeve slides in, its record comes out of the top
+        //    and settles onto the platter
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.3) { [weak self] in
+            guard let self else { return }
+            self.changing = false
+            if let apply = self.pendingArt { self.pendingArt = nil; apply() }
+            self.changing = true
+            if let sleeve = self.sleeveNode {
+                sleeve.removeAllActions()
+                sleeve.position = SCNVector3(sleeveHome.x + 0.12, sleeveHome.y - 0.04, sleeveHome.z + 0.05)
+                sleeve.runAction(.group([ease(.move(to: sleeveHome, duration: 0.4)), .fadeIn(duration: 0.3)]))
+            }
+            self.discHolder.removeAllActions()
+            self.discHolder.position = away
+            self.discHolder.eulerAngles = upright
+            self.discHolder.runAction(.sequence([
+                .wait(duration: 0.35),
+                .group([ease(.move(to: above, duration: 0.4)), .sequence([.wait(duration: 0.05), .fadeIn(duration: 0.2)])]),
+                .group([ease(.move(to: SCNVector3(home.x, home.y + 0.05, home.z), duration: 0.6)),
+                        ease(.rotateTo(x: 0, y: 0, z: 0, duration: 0.5, usesShortestUnitArc: true))]),
+                ease(.move(to: home, duration: 0.3)),
+            ]))
+        }
+        // 4. Arm swings back over the record and lowers onto it
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.6) { [weak self] in
+            guard let self else { return }
+            self.lock.lock(); self.armHold = false; self.lock.unlock()
+            self.armNode.runAction(.sequence([.wait(duration: 0.8), ease(.moveBy(x: 0, y: -lift, z: 0, duration: 0.3))]))
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4.8) { [weak self] in
+            guard let self else { return }
+            self.changing = false
+            if let apply = self.pendingArt { self.pendingArt = nil; apply() } // art that arrived late
+            // Make sure everything is back in place even if an animation was cut short (e.g. paused)
+            self.discHolder.removeAllActions(); self.discHolder.position = home; self.discHolder.opacity = 1
+            self.discHolder.eulerAngles = SCNVector3(0, 0, 0)
+            self.sleeveNode?.removeAllActions(); self.sleeveNode?.position = sleeveHome; self.sleeveNode?.opacity = 1
+            self.armNode.removeAllActions(); self.armNode.position.y = Self.deckTop + 0.042
+        }
+    }
+
+    /// Photo scenes: the label and sleeve fade over to the new album.
+    private func changePhotoRecord() {
+        changing = true
+        lock.lock(); photoFadeStart = Date(); lock.unlock()
+        // Swap the art while it's faded out (the fade itself runs in the render loop)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.photoFadeOut) { [weak self] in
+            guard let self else { return }
+            self.changing = false
+            if let apply = self.pendingArt { self.pendingArt = nil; apply() }
+        }
+    }
+
+    private var photoFadeStart: Date?
+    private static let photoFadeOut = 0.45, photoFadeIn = 0.6
+
+    /// Opacity of the photo's label and sleeve during a change (render thread).
+    private func photoFade(at now: Date) -> CGFloat {
+        lock.lock(); let start = photoFadeStart; lock.unlock()
+        guard let start else { return 1 }
+        let t = now.timeIntervalSince(start)
+        if t < Self.photoFadeOut { return CGFloat(1 - t / Self.photoFadeOut) }
+        if t < Self.photoFadeOut + 0.05 { return 0 }
+        let u = (t - Self.photoFadeOut - 0.05) / Self.photoFadeIn
+        if u >= 1 { lock.lock(); photoFadeStart = nil; lock.unlock(); return 1 }
+        return CGFloat(u)
+    }
+
+    // MARK: Time of day
+
+    /// 0 at night … 1 in full daylight, from the local clock.
+    static func daylight(at date: Date = Date()) -> CGFloat {
+        let c = Calendar.current.dateComponents([.hour, .minute], from: date)
+        let h = Double(c.hour ?? 12) + Double(c.minute ?? 0) / 60
+        func smooth(_ a: Double, _ b: Double, _ x: Double) -> Double { let t = min(1, max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
+        return CGFloat(smooth(6.5, 9, h) * (1 - smooth(17.5, 20.5, h)))
+    }
+
+    /// Light the room for the time of day. `nil` keeps each room's original look.
+    func setDaylight(_ d: CGFloat?) {
+        let d = d ?? (variant == .rainy ? 1 : 0)
+        guard abs(d - daylight) > 0.01, !variant.usesBackdrop else { return }
+        let first = daylight < 0
+        daylight = d
+        SCNTransaction.begin()
+        SCNTransaction.animationDuration = first ? 0 : 3
+        if variant == .rainy {
+            // Grey daylight by day; a dark window and a warmer lamp at night
+            outsideMat?.diffuse.intensity = 1.15 * (0.14 + 0.86 * d)
+            dayLight?.intensity = 80 * (0.1 + 0.9 * d)
+            bounceLight?.intensity = 40 * (0.12 + 0.88 * d)
+            scene.lightingEnvironment.intensity = 0.28 * (0.4 + 0.6 * d)
+            lampLight?.intensity = 80 * (1.8 - 0.8 * d)
+        } else if variant == .fireside {
+            // Night is the original firelit look; by day soft daylight fills the room
+            moonLight?.intensity = 18 + 2500 * d
+            moonLight?.color = NSColor(calibratedRed: 0.55 + 0.45 * d, green: 0.65 + 0.3 * d, blue: 0.9 - 0.04 * d, alpha: 1)
+            ambientLight?.intensity = 12 + 160 * d
+            ambientLight?.color = NSColor(calibratedRed: 0.3 + 0.25 * d, green: 0.22 + 0.27 * d, blue: 0.17 + 0.3 * d, alpha: 1)
+            scene.lightingEnvironment.intensity = 0.18 + 0.9 * d
+            lampLight?.intensity = 160 - 70 * d
+        }
+        SCNTransaction.commit()
     }
 
     // MARK: Interaction
@@ -953,9 +1173,10 @@ final class FiresideScene: NSObject, SCNSceneRendererDelegate, @unchecked Sendab
         let s = SCNBox(width: 0.31, height: 0.31, length: 0.004, chamferRadius: 0.001)
         s.materials = [sleeveFront, edge, edge, edge, edge, edge]
         let n = SCNNode(geometry: s)
-        n.position = SCNVector3(0.36, 0.155, -0.3)
+        n.position = Self.sleevePosition
         n.eulerAngles = SCNVector3(-0.14, -0.35, 0)
         scene.rootNode.addChildNode(n)
+        sleeveNode = n
 
         // Recently played: a loose stack on the table
         var rng = SeededRNG(seed: 4)
@@ -983,6 +1204,7 @@ final class FiresideScene: NSObject, SCNSceneRendererDelegate, @unchecked Sendab
         lamp.type = .spot
         lamp.color = NSColor(calibratedRed: 1, green: 0.82, blue: 0.62, alpha: 1)
         lamp.intensity = variant == .fireside ? 160 : 80
+        lampLight = lamp
         lamp.spotInnerAngle = 25
         lamp.spotOuterAngle = 75
         lamp.castsShadow = true
@@ -1003,6 +1225,7 @@ final class FiresideScene: NSObject, SCNSceneRendererDelegate, @unchecked Sendab
         moon.type = .directional
         moon.color = NSColor(calibratedRed: 0.55, green: 0.65, blue: 0.9, alpha: 1)
         moon.intensity = 18
+        moonLight = moon
         let moonNode = SCNNode()
         moonNode.light = moon
         moonNode.eulerAngles = SCNVector3(-0.6, 0.9, 0)
@@ -1012,6 +1235,7 @@ final class FiresideScene: NSObject, SCNSceneRendererDelegate, @unchecked Sendab
         ambient.type = .ambient
         ambient.color = NSColor(calibratedRed: 0.3, green: 0.22, blue: 0.17, alpha: 1)
         ambient.intensity = 12
+        ambientLight = ambient
         let ambientNode = SCNNode()
         ambientNode.light = ambient
         scene.rootNode.addChildNode(ambientNode)
@@ -1661,11 +1885,16 @@ struct Fireside3DView: NSViewRepresentable {
     let showArtwork: Bool
     var showRecent = true
     let labelColor: NSColor
+    /// Fire and level LEDs follow the music.
+    var reactToMusic = false
+    /// Light the room for the local time of day.
+    var followTimeOfDay = false
 
     final class Coordinator {
         let room: FiresideScene
         init(variant: RoomVariant) { room = FiresideScene(variant: variant) }
         var timer: Timer?
+        var followTimeOfDay = false
         var artworkKey: ObjectIdentifier?
         var caption: String?
         // Last seen playback, to animate buttons when it changes from outside (e.g. media keys)
@@ -1717,6 +1946,7 @@ struct Fireside3DView: NSViewRepresentable {
                 Self.animateExternalChanges(c, player: p, state: st)
                 // Follow volume changes made elsewhere (keyboard keys, Control Center…)
                 if c.view?.isAdjustingVolume != true && c.view?.isRenderingActive != false { c.room.setVolume(SystemVolume.get()) }
+                if c.followTimeOfDay { c.room.setDaylight(FiresideScene.daylight()) }
             }
         }
         return v
@@ -1724,6 +1954,9 @@ struct Fireside3DView: NSViewRepresentable {
 
     func updateNSView(_ v: FiresideSCNView, context: Context) {
         let c = context.coordinator
+        c.room.setReactive(reactToMusic)
+        c.followTimeOfDay = followTimeOfDay
+        c.room.setDaylight(followTimeOfDay ? FiresideScene.daylight() : nil)
         let st = player.fireside
         c.room.update(st)
         Self.animateExternalChanges(c, player: player, state: st)
@@ -1768,6 +2001,7 @@ struct Fireside3DView: NSViewRepresentable {
         if key != c.lastTrackKey {
             guard let key else { return }
             if c.lastTrackKey != nil {
+                c.room.changeRecord()
                 // A song that simply ran to its end isn't a button press.
                 let endedNaturally = c.lastState.duration > 0
                     && c.lastState.duration * (1 - c.lastState.progress(at: .now)) < 4

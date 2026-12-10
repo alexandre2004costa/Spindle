@@ -8,6 +8,13 @@ enum RoomScene: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     /// Bundled real-video room, if this scene is one.
     var footageName: String? { self == .realFire ? "fireplace" : self == .realRain ? "rain-window" : nil }
+    /// The same kind of room for the given weather (video stays video, 3D stays 3D).
+    func forWeather(raining: Bool) -> RoomScene {
+        switch self {
+        case .realFire, .realRain: raining ? .realRain : .realFire
+        case .fireside, .rainy: raining ? .rainy : .fireside
+        }
+    }
     var title: String {
         switch self {
         case .realFire: "Real Fireplace (Video)"
@@ -159,6 +166,12 @@ final class AppSettings {
     var backgroundPath: String { didSet { defaults.set(backgroundPath, forKey: "backgroundPath") } }
     /// Selected photo scene (folder name in Photo Scenes, "" = none); overrides `scene`.
     var photoScene: String { didSet { defaults.set(photoScene, forKey: "photoScene") } }
+    /// Fire pulses and level LEDs follow the music playing on the Mac (needs audio-capture permission).
+    var reactToMusic: Bool { didSet { defaults.set(reactToMusic, forKey: "reactToMusic") } }
+    /// Lighting follows the local time (darker and cosier at night).
+    var followTimeOfDay: Bool { didSet { defaults.set(followTimeOfDay, forKey: "followTimeOfDay") } }
+    /// Show the rainy version of the room when it's raining outside (needs location permission).
+    var matchWeather: Bool { didSet { defaults.set(matchWeather, forKey: "matchWeather") } }
 
     var renderOptions: RenderOptions {
         RenderOptions(framing: framing, pose: cameraPose, blur: blur, glow: glow, vignette: vignette, grain: grain, performance: performance)
@@ -166,7 +179,8 @@ final class AppSettings {
 
     init(defaults d: UserDefaults = .standard) {
         defaults = d
-        d.register(defaults: ["showRecent": true, "showTrackCard": true, "glow": true, "vignette": true, "grain": true])
+        d.register(defaults: ["showRecent": true, "showTrackCard": true, "glow": true, "vignette": true, "grain": true,
+                              "followTimeOfDay": true])
         scene = RoomScene(rawValue: d.string(forKey: "scene") ?? "") ?? .realFire
         framing = Framing(rawValue: d.string(forKey: "framing") ?? "") ?? .wide
         let savedAngle = CameraAngle(rawValue: d.string(forKey: "angle") ?? "") ?? .front
@@ -185,6 +199,9 @@ final class AppSettings {
         showTrackCard = d.bool(forKey: "showTrackCard")
         backgroundPath = d.string(forKey: "backgroundPath") ?? ""
         photoScene = d.string(forKey: "photoScene") ?? ""
+        reactToMusic = d.bool(forKey: "reactToMusic")
+        followTimeOfDay = d.bool(forKey: "followTimeOfDay")
+        matchWeather = d.bool(forKey: "matchWeather")
     }
 
     /// Only works when running from the bundled .app.

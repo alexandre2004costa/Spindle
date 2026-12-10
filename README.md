@@ -74,6 +74,21 @@ wallpaper is saved and put back when you leave wallpaper mode or quit Spindle.
 other windows fully covering it, another full-screen app or Space, display asleep or screen locked —
 and picks up again within a second when it's visible.
 
+## Atmosphere
+
+- **Changing records**: when the song changes, the tonearm lifts and parks, the record goes up and
+  into its sleeve, the new sleeve slides in, its record comes out and settles on the platter, and the
+  arm drops back on. (Photo scenes fade the label and sleeve over to the new album.)
+- **React to Music** (*Atmosphere* menu, off by default): the fire pulses with the bass and a row of
+  level LEDs on the front of the turntable follows the loudness. Uses a Core Audio process tap
+  (macOS 14.2+); macOS asks once for permission to capture audio. Nothing is recorded or stored.
+- **Follow Time of Day** (on by default): the 3D rooms are brighter by day and darker and cosier
+  at night (dark window and warmer lamp in the rainy room).
+- **Match Real Weather** (off by default): shows the rainy version of your room (video or 3D) while
+  it's raining, drizzling, snowing or stormy where you are, the fire version otherwise. macOS asks
+  once for your location; it's rounded to ~1 km and sent to [Open-Meteo](https://open-meteo.com)
+  every 15 minutes.
+
 ## How it works
 - `NowPlaying.swift`: polls the players via AppleScript once a second, and immediately on their
   playback notifications. Artwork comes from Spotify's artwork URL, from Music's embedded

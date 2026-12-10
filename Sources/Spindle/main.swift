@@ -51,6 +51,10 @@ if let i = args.firstIndex(of: "--snapshot3d"), i + 1 < args.count {
             room.cameraNode.camera?.wantsDepthOfField = false
         }
         room.setArtwork(DemoArt.cover(seed: 4), labelColor: .red, title: "Slow Orbit", artist: "The Night Shift")
+        func arg(_ k: String) -> Double? { args.first { $0.hasPrefix(k + "=") }.flatMap { Double($0.dropFirst(k.count + 1)) } }
+        if let d = arg("daylight") { room.setDaylight(CGFloat(d)) } else { room.setDaylight(nil) }
+        if let l = arg("music") { MusicReactor.shared.previewLevels = (Float(l), Float(l)); room.setReactive(true) }
+        let changeAt = arg("change") // seconds into a record change
         room.setRecent((2..<7).map { DemoArt.cover(seed: $0) })
         var st = FiresideState()
         st.hasTrack = true; st.playing = true; st.duration = 240; st.position = 90; st.positionDate = .now
@@ -68,6 +72,16 @@ if let i = args.firstIndex(of: "--snapshot3d"), i + 1 < args.count {
         for f in 0..<90 {
             if footage != nil { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
             img = r.snapshot(atTime: Double(f) / 30, with: CGSize(width: 1920, height: 1080), antialiasingMode: .multisampling4X) }
+        if let changeAt {
+            // Play a record change in real time (its steps are timed on the main run loop)
+            room.changeRecord()
+            room.setArtwork(DemoArt.cover(seed: 9), labelColor: .red, title: "Next Song", artist: "Another Artist")
+            let start = Date()
+            while Date().timeIntervalSince(start) < changeAt {
+                RunLoop.main.run(until: Date().addingTimeInterval(1.0 / 30))
+                img = r.snapshot(atTime: 3 + Date().timeIntervalSince(start), with: CGSize(width: 1920, height: 1080), antialiasingMode: .multisampling4X)
+            }
+        }
         if let cg = img?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
             try? NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: args[i + 1]))
         }

@@ -12,6 +12,12 @@
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><true/>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>Spindle listens to the music your Mac is playing so the fire and level lights can move with the beat. Nothing is recorded or stored.</string>
+    <key>NSLocationUsageDescription</key>
+    <string>Spindle checks the weather where you are to show the rainy room when it's raining. Your location is rounded to about 1 km.</string>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>Spindle checks the weather where you are to show the rainy room when it's raining. Your location is rounded to about 1 km.</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSAppTransportSecurity</key>
     <dict>

@@ -4,6 +4,7 @@ import SwiftUI
 struct RootView: View {
     let settings: AppSettings
     let player: NowPlayingMonitor
+    var weather: WeatherWatcher?
     /// Ends "Adjust Camera" mode (restores the window's normal placement).
     var endAdjust: () -> Void = {}
 
@@ -14,11 +15,14 @@ struct RootView: View {
             return .photo(e.spec, e.imageURL)
         }
         if !settings.backgroundPath.isEmpty { return .footage(URL(fileURLWithPath: settings.backgroundPath)) }
-        if let name = settings.scene.footageName,
+        // Match Real Weather: the rainy or the fire version of the chosen room
+        var scene = settings.scene
+        if settings.matchWeather, let raining = weather?.isRaining { scene = scene.forWeather(raining: raining) }
+        if let name = scene.footageName,
            let url = Bundle.main.url(forResource: name, withExtension: "mp4", subdirectory: "Footage") {
             return .footage(url)
         }
-        return settings.scene == .rainy ? .rainy : .fireside
+        return scene == .rainy ? .rainy : .fireside
     }
 
     var body: some View {
@@ -28,7 +32,9 @@ struct RootView: View {
                            onCameraChange: { settings.cameraPose = $0 }, resetPose: settings.angle.pose,
                            showArtwork: !(settings.hideArtworkWhenPaused && player.track != nil && !player.isPlaying),
                            showRecent: settings.showRecent,
-                           labelColor: NSColor(calibratedRed: 0.6, green: 0.18, blue: 0.14, alpha: 1))
+                           labelColor: NSColor(calibratedRed: 0.6, green: 0.18, blue: 0.14, alpha: 1),
+                           reactToMusic: settings.reactToMusic,
+                           followTimeOfDay: settings.followTimeOfDay)
                 .id(roomVariant) // a fresh 3D room when switching rooms
             if settings.showTrackCard {
                 NowPlayingCard(player: player)

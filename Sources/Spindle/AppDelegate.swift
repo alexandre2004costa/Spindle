@@ -21,12 +21,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var navidromeWindow: NSWindow?
     private var windowedFrame: NSRect?
     private var mirror: WallpaperMirror!
+    let weather = WeatherWatcher()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMainMenu()
         player.start()
         buildWindow()
         mirror = WallpaperMirror(window: window)
+        if settings.reactToMusic { MusicReactor.shared.start() }
+        weather.setEnabled(settings.matchWeather)
         watchTrack()
         buildStatusItem()
         applyWindowStyle()
@@ -74,7 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 420, height: 260)
-        window.contentView = DraggableHostingView(rootView: RootView(settings: settings, player: player, endAdjust: { [weak self] in self?.setAdjustingCamera(false) }))
+        window.contentView = DraggableHostingView(rootView: RootView(settings: settings, player: player, weather: weather, endAdjust: { [weak self] in self?.setAdjustingCamera(false) }))
         window.center()
         window.setFrameAutosaveName("SpindleMainWindow")
     }
@@ -228,6 +231,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         menu.addItem(submenu("Quality", quality))
 
+        let atmosphere = NSMenu()
+        let react = item("React to Music", #selector(toggleReactToMusic), on: settings.reactToMusic)
+        react.toolTip = "The fire pulses and level lights on the turntable dance to what your Mac is playing"
+        atmosphere.addItem(react)
+        let tod = item("Follow Time of Day", #selector(toggleTimeOfDay), on: settings.followTimeOfDay)
+        tod.toolTip = "Brighter rooms in the daytime, darker and cosier at night"
+        atmosphere.addItem(tod)
+        let wx = item("Match Real Weather", #selector(toggleMatchWeather), on: settings.matchWeather)
+        wx.toolTip = "Show the rainy version of your room when it's raining where you are"
+        atmosphere.addItem(wx)
+        if settings.matchWeather {
+            let st = NSMenuItem(title: "   " + weather.status, action: nil, keyEquivalent: "")
+            st.isEnabled = false
+            atmosphere.addItem(st)
+        }
+        menu.addItem(submenu("Atmosphere", atmosphere))
+
         let placement = NSMenu()
         for p in WindowPlacement.allCases {
             placement.addItem(item(p.title, #selector(pickPlacement(_:)), on: settings.placement == p, tag: p.rawValue))
@@ -315,6 +335,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func toggleGlow() { settings.glow.toggle() }
     @objc private func toggleVignette() { settings.vignette.toggle() }
     @objc private func toggleGrain() { settings.grain.toggle() }
+    @objc private func toggleReactToMusic() {
+        settings.reactToMusic.toggle()
+        if settings.reactToMusic { MusicReactor.shared.start() } else { MusicReactor.shared.stop() }
+    }
+    @objc private func toggleTimeOfDay() { settings.followTimeOfDay.toggle() }
+    @objc private func toggleMatchWeather() {
+        settings.matchWeather.toggle()
+        weather.setEnabled(settings.matchWeather)
+    }
     @objc private func chooseBackground() {
         let panel = NSOpenPanel()
         panel.title = "Choose a photo or video for the background"

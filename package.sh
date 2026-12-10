@@ -37,6 +37,8 @@ Camera angle:   menu bar > Camera (Wide / Medium / Close-up, Front / Above / Sid
                 or drag in the room to turn the camera, scroll to zoom
                 (in wallpaper mode: Camera > Adjust Camera... first)
                 Camera > Reset Camera goes back to the original view
+Atmosphere:     menu bar > Atmosphere: React to Music (fire + level lights follow the
+                music), Follow Time of Day, Match Real Weather (rainy room when it rains)
 Blur & effects: menu bar > Quality (blur, glow, film grain, battery saver)
 As your wallpaper:      menu bar > Window > Wallpaper (Full Screen, Behind Icons)
 In the room: buttons on the turntable change songs, clicking the record plays/pauses,
