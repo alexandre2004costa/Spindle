@@ -24,6 +24,14 @@ if let i = args.firstIndex(of: "--navidrome-test"), i + 3 < args.count {
 }
 
 // `Spindle --snapshot3d <out.png> [framing] [front|above|side] [blur=off|light|medium|strong] [rainy|footage=<path>]` renders the 3D room offscreen (used for previews).
+if let i = args.firstIndex(of: "--snapshot-settings"), i + 1 < args.count {
+    MainActor.assumeIsolated {
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.accessory)
+        SettingsPreview.render(to: args[i + 1])
+    }
+    exit(0)
+}
 if let i = args.firstIndex(of: "--snapshot3d"), i + 1 < args.count {
     MainActor.assumeIsolated {
         let footage = args.first { $0.hasPrefix("footage=") }.map { URL(fileURLWithPath: String($0.dropFirst(8))) }

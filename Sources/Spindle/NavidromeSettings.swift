@@ -22,6 +22,8 @@ final class NavidromeForm {
 struct NavidromeSettingsView: View {
     @Bindable var form: NavidromeForm
     let onSave: () -> Void
+    /// Inside the settings window: no padding or fixed width of its own.
+    var embedded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -51,8 +53,8 @@ struct NavidromeSettingsView: View {
                     .disabled(!form.config.isComplete || form.busy)
             }
         }
-        .padding(20)
-        .frame(width: 420)
+        .padding(embedded ? 0 : 20)
+        .frame(width: embedded ? nil : 420)
     }
 
     private func test() {

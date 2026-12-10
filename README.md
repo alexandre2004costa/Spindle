@@ -74,6 +74,16 @@ wallpaper is saved and put back when you leave wallpaper mode or quit Spindle.
 other windows fully covering it, another full-screen app or Space, display asleep or screen locked —
 and picks up again within a second when it's visible.
 
+## Settings
+
+Everything is in **Settings…** (menu bar icon › Settings…, or ⌘, while Spindle is in front), in six tabs:
+**Room** (pictures of every room, photo scenes, your own photo/video), **Camera** (distance, angle
+presets, turn/height/zoom sliders, reset, adjust with the mouse), **Quality** (blur, effects, frame
+rate), **Atmosphere** (react to music with a live level meter, time of day, real weather with its
+status), **Window** (placement, click-through, what's shown in the room, open at login) and **Music**
+(what's playing, Navidrome connection). The menu bar menu keeps the quick things: now playing,
+play/pause/skip, switching rooms and Adjust Camera.
+
 ## Atmosphere
 
 - **Changing records**: when the song changes, the tonearm lifts and parks, the record goes up and

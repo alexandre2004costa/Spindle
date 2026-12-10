@@ -205,13 +205,14 @@ final class AppSettings {
     }
 
     /// Only works when running from the bundled .app.
-    var launchAtLogin: Bool {
-        get { SMAppService.mainApp.status == .enabled }
-        set {
+    var launchAtLogin: Bool = SMAppService.mainApp.status == .enabled {
+        didSet {
+            guard launchAtLogin != (SMAppService.mainApp.status == .enabled) else { return }
             do {
-                if newValue { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+                if launchAtLogin { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
             } catch {
                 NSLog("Spindle: launch at login failed: \(error)")
+                launchAtLogin = SMAppService.mainApp.status == .enabled
             }
         }
     }

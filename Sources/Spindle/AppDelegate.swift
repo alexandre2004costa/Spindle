@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var window: NSWindow!
     private var statusItem: NSStatusItem!
     private var navidromeWindow: NSWindow?
+    private var settingsWindow: NSWindow?
     private var windowedFrame: NSRect?
     private var mirror: WallpaperMirror!
     let weather = WeatherWatcher()
@@ -148,6 +149,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let main = NSMenu()
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
+        let prefs = NSMenuItem(title: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
+        prefs.target = self
+        appMenu.addItem(prefs)
         appMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         appMenu.addItem(withTitle: "Quit Spindle", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
@@ -195,76 +199,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(item("Remove Custom Background", #selector(clearBackground)))
         }
         menu.addItem(.separator())
-
-        // Camera: distance and angle
-        let camera = NSMenu()
-        camera.addItem(.sectionHeader(title: "Distance"))
-        for f in Framing.allCases {
-            camera.addItem(item(f.title, #selector(pickFraming(_:)), on: settings.framing == f, tag: f.rawValue))
-        }
-        camera.addItem(.sectionHeader(title: "Angle"))
-        for a in CameraAngle.allCases {
-            camera.addItem(item(a.title, #selector(pickAngle(_:)), on: settings.cameraPose == a.pose, tag: a.rawValue))
-        }
-        camera.addItem(.separator())
-        let reset = item("Reset Camera", #selector(resetCamera), on: false)
-        reset.toolTip = "Back to the original view: wide, from the front"
-        camera.addItem(reset)
         let adjust = item("Adjust Camera…", #selector(toggleAdjustCamera), on: settings.adjustingCamera)
         adjust.toolTip = "Drag in the room to turn the camera, scroll to zoom"
-        camera.addItem(adjust)
-        menu.addItem(submenu("Camera", camera))
-
-        // Quality: blur, effects, performance
-        let quality = NSMenu()
-        quality.addItem(.sectionHeader(title: "Background Blur"))
-        for b in BlurLevel.allCases {
-            quality.addItem(item(b.title, #selector(pickBlur(_:)), on: settings.blur == b, tag: b.rawValue))
-        }
-        quality.addItem(.sectionHeader(title: "Effects"))
-        quality.addItem(item("Glow", #selector(toggleGlow), on: settings.glow))
-        quality.addItem(item("Vignette (Darker Edges)", #selector(toggleVignette), on: settings.vignette))
-        quality.addItem(item("Film Grain", #selector(toggleGrain), on: settings.grain))
-        quality.addItem(.sectionHeader(title: "Performance"))
-        for p in Performance.allCases {
-            quality.addItem(item(p.title, #selector(pickPerformance(_:)), on: settings.performance == p, tag: p.rawValue))
-        }
-        menu.addItem(submenu("Quality", quality))
-
-        let atmosphere = NSMenu()
-        let react = item("React to Music", #selector(toggleReactToMusic), on: settings.reactToMusic)
-        react.toolTip = "The fire pulses and level lights on the turntable dance to what your Mac is playing"
-        atmosphere.addItem(react)
-        let tod = item("Follow Time of Day", #selector(toggleTimeOfDay), on: settings.followTimeOfDay)
-        tod.toolTip = "Brighter rooms in the daytime, darker and cosier at night"
-        atmosphere.addItem(tod)
-        let wx = item("Match Real Weather", #selector(toggleMatchWeather), on: settings.matchWeather)
-        wx.toolTip = "Show the rainy version of your room when it's raining where you are"
-        atmosphere.addItem(wx)
-        if settings.matchWeather {
-            let st = NSMenuItem(title: "   " + weather.status, action: nil, keyEquivalent: "")
-            st.isEnabled = false
-            atmosphere.addItem(st)
-        }
-        menu.addItem(submenu("Atmosphere", atmosphere))
-
-        let placement = NSMenu()
-        for p in WindowPlacement.allCases {
-            placement.addItem(item(p.title, #selector(pickPlacement(_:)), on: settings.placement == p, tag: p.rawValue))
-        }
-        placement.addItem(.separator())
-        let ct = item("Click-Through", #selector(toggleClickThrough), on: settings.clickThrough)
-        ct.toolTip = "Ignore mouse clicks when on top or pinned to the desktop"
-        placement.addItem(ct)
-        menu.addItem(submenu("Window", placement))
-
-        menu.addItem(.separator())
-        menu.addItem(item("Show Song Info Box", #selector(toggleTrackCard), on: settings.showTrackCard))
-        menu.addItem(item("Hide Artwork When Paused", #selector(toggleHideArt), on: settings.hideArtworkWhenPaused))
-        menu.addItem(item("Show Recently Played", #selector(toggleRecent), on: settings.showRecent))
-        menu.addItem(item("Launch at Login", #selector(toggleLogin), on: settings.launchAtLogin))
-        menu.addItem(.separator())
-        menu.addItem(item("Navidrome…", #selector(showNavidrome), on: player.navidromeStatus == "Connected"))
+        menu.addItem(adjust)
+        let prefs = item("Settings…", #selector(showSettings))
+        prefs.keyEquivalent = ","
+        menu.addItem(prefs)
         menu.addItem(.separator())
         menu.addItem(item("Quit Spindle", #selector(quit)))
     }
@@ -298,13 +238,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let v = s.representedObject as? String, let x = Framing(rawValue: v) { settings.framing = x }
     }
     @objc private func pickPlacement(_ s: NSMenuItem) {
-        if let v = s.representedObject as? String, let x = WindowPlacement(rawValue: v) {
-            // A wallpaper should let clicks through to the desktop by default.
-            if x == .wallpaper && settings.placement != .wallpaper { settings.clickThrough = true }
-            settings.placement = x
-        }
+        if let v = s.representedObject as? String, let x = WindowPlacement(rawValue: v) { setPlacement(x) }
+    }
+    func setPlacement(_ x: WindowPlacement) {
+        // A wallpaper should let clicks through to the desktop by default.
+        if x == .wallpaper && settings.placement != .wallpaper { settings.clickThrough = true }
+        settings.placement = x
         applyWindowStyle()
         window.orderFront(nil)
+    }
+
+    // MARK: Settings window
+
+    @objc func showSettings() {
+        if settingsWindow == nil {
+            let actions = SettingsActions(
+                setPlacement: { [weak self] in self?.setPlacement($0) },
+                setClickThrough: { [weak self] v in self?.settings.clickThrough = v; self?.applyWindowStyle() },
+                setReactToMusic: { [weak self] v in
+                    self?.settings.reactToMusic = v
+                    if v { MusicReactor.shared.start() } else { MusicReactor.shared.stop() }
+                },
+                setMatchWeather: { [weak self] v in self?.settings.matchWeather = v; self?.weather.setEnabled(v) },
+                adjustCamera: { [weak self] in self?.setAdjustingCamera(true) },
+                chooseBackground: { [weak self] in self?.chooseBackground() },
+                navidromeChanged: { [weak self] in self?.player.configureNavidrome() },
+                didChange: { [weak self] in self?.mirror?.schedule(after: 3) })
+            let view = SettingsView(settings: settings, player: player, weather: weather, navidrome: NavidromeForm(), actions: actions)
+            let w = NSWindow(contentViewController: NSHostingController(rootView: view))
+            w.title = "Spindle Settings"
+            w.styleMask = [.titled, .closable, .miniaturizable]
+            w.isReleasedWhenClosed = false
+            w.center()
+            w.setFrameAutosaveName("SpindleSettings")
+            settingsWindow = w
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        settingsWindow?.makeKeyAndOrderFront(nil)
     }
     @objc private func pickAngle(_ s: NSMenuItem) {
         if let v = s.representedObject as? String, let x = CameraAngle(rawValue: v) { settings.angle = x; settings.cameraPose = x.pose }
