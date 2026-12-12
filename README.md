@@ -3,6 +3,18 @@
 A menu-bar turntable for macOS 14+. A 3D record player in a cosy room spins along with whatever is
 playing in **Spotify**, **Apple Music** or **Navidrome**, with the album art on the label and sleeve.
 
+## Install
+
+Open **Terminal** and paste:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/alexandre2004costa/Spindle/main/install.sh | bash
+```
+
+It downloads Spindle, builds it on your Mac and puts it in Applications. If Apple's free command line
+tools are missing, it opens their installer first: let that finish, then run the command again.
+Run it again any time to update.
+
 ## Build & run
 
 ```sh
